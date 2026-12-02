@@ -5,12 +5,14 @@ import requests
 from wikiteam3.utils import get_random_UserAgent
 
 
-def get_WikiEngine(url: str, session: requests.Session) -> str:
-    """Returns the wiki engine of a URL, if known"""
+def get_wiki_html(url: str, session: requests.Session):
+    """Fetch a wiki page for engine/endpoint discovery, using browser rendering when available."""
+    render_html = getattr(session, "render_html", None)
+    if callable(render_html):
+        html = render_html(url)
+        if html:
+            return html, None
 
-    if not session:
-        session = requests.Session()  # Create a new session
-        session.headers.update({"User-Agent": get_random_UserAgent()})
     r = session.post(url=url, timeout=30)
     if r.text == "" or r.status_code in [405, 403]: # adding 403 here break something elsewhere ?
         if r.status_code == 403:
@@ -18,7 +20,16 @@ def get_WikiEngine(url: str, session: requests.Session) -> str:
             # not sure if this is the best way to handle this
             print("403 Forbidden, trying GET instead of POST:", url)
         r = session.get(url=url, timeout=120)
-    result = r.text
+    return r.text, r
+
+
+def get_WikiEngine(url: str, session: requests.Session) -> str:
+    """Returns the wiki engine of a URL, if known"""
+
+    if not session:
+        session = requests.Session()  # Create a new session
+        session.headers.update({"User-Agent": get_random_UserAgent()})
+    result, response = get_wiki_html(url, session)
 
     wikiengine = "Unknown"
     if re.search(
@@ -132,5 +143,8 @@ def get_WikiEngine(url: str, session: requests.Session) -> str:
         # formerly PBwiki
         wikiengine = "PBworks"
     # if wikiengine == 'Unknown': print (result)
+
+    if wikiengine == "Unknown" and response is not None and response.status_code >= 400:
+        response.raise_for_status()
 
     return wikiengine

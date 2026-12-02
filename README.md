@@ -43,6 +43,18 @@ Our bots are running on the following IPs: [wikiteam3.txt](https://static.savewe
 uv tool install --upgrade wikiteam3
 ```
 
+### Optional Patchright backend (for JavaScript/Cloudflare challenges)
+
+By default, `wikiteam3dumpgenerator` uses `requests`. For wikis protected by JavaScript challenges, you can opt in to the Patchright backend by installing the optional `patchright` extra and passing `--patchright`:
+
+```shell
+uv tool install --upgrade 'wikiteam3[patchright]'
+"$(uv tool dir)/wikiteam3/bin/patchright" install chrome
+wikiteam3dumpgenerator --patchright https://example.org/wiki/ --xml --images
+```
+
+For a `pip` installation, install `pip install 'wikiteam3[patchright]'` and run `python -m patchright install chrome` in the same environment. Patchright launches Google Chrome in windowed mode with an ephemeral profile and reuses a single background tab; on headless Linux without a desktop session, run the command under `xvfb-run -a`.
+
 >[!NOTE]
 > For public MediaWiki, you don't need to install wikiteam3 locally. You can send an archive request (include the reason for the archive request, e.g. wiki is about to shutdown, need a wikidump to migrate to another wikifarm, etc.) to the wikiteam IRC channel. An online member will run a [wikibot](https://wikibot.digitaldragon.dev/) job for your request.
 >
