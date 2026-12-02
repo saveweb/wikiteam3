@@ -30,8 +30,13 @@ class DumpGenerator:
     @staticmethod
     def __init__(params=None):
         """Main function"""
-        config_filename = DumpGenerator.configfilename
         config, other = get_parameters(params=params)
+        with other.session:
+            DumpGenerator._run(config, other)
+
+    @staticmethod
+    def _run(config: Config, other: OtherConfig):
+        config_filename = DumpGenerator.configfilename
         avoid_WikiMedia_projects(config=config, other=other)
         avoid_robots_disallow(config=config, other=other)
 

@@ -80,6 +80,12 @@ def getArgumentParser():
         '--insecure', action='store_true', help='Disable SSL certificate verification'
     )
     parser.add_argument(
+        "--patchright",
+        action="store_true",
+        help="Use Patchright (Google Chrome) as the HTTP backend to handle JavaScript challenges. "
+        "Requires the optional 'patchright' extra and Google Chrome.",
+    )
+    parser.add_argument(
         "--user-agent",
         type=str,
         default=f"wikiteam3/{get_version()} (WikiTeam; ArchiveTeam; STWP) wikiteam3dumpgenerator (+github.com/saveweb/wikiteam3; +wiki.archiveteam.org/index.php/wikiTeam) We respect HTTP Retry-After header",
@@ -294,7 +300,18 @@ def get_parameters(params=None) -> Tuple[Config, OtherConfig]:
 
     # Create session
     mod_requests_text(requests) # monkey patch # type: ignore
-    session = requests.Session()
+    if args.patchright:
+        try:
+            from wikiteam3.utils.patchright_session import PatchrightSession
+            session = PatchrightSession(
+                retries=int(args.retries),
+                verbose=args.verbose,
+                random_user_agent=get_random_UserAgent if args.user_agent == "random" else None,
+            )
+        except ImportError as error:
+            parser.exit(1, f"ERROR: {error}\n")
+    else:
+        session = requests.Session()
     patch_sess = SessionMonkeyPatch(session=session, hard_retries=1) # hard retry once to avoid spending too much time on initial detection
     patch_sess.hijack()
     def print_request(r: requests.Response, *args, **kwargs):
@@ -304,68 +321,70 @@ def get_parameters(params=None) -> Tuple[Config, OtherConfig]:
             print("Resp (history): ", _r.request.method, _r.status_code, _r.reason, _r.url)
         print(f"Reqs: {r.request.method} {r.url}, {r.request.body}")
         print(f"Resp: {r.request.method} {r.status_code} {r.reason} {r.url}")
-        if r.raw._connection.sock:
-            print(f"Conn: {r.raw._connection.sock.getsockname()} -> {r.raw._connection.sock.getpeername()[0]}")
+        sock = getattr(getattr(r.raw, "_connection", None), "sock", None)
+        if sock:
+            print(f"Conn: {sock.getsockname()} -> {sock.getpeername()[0]}")
 
-    if args.verbose:
-        session.hooks['response'].append(print_request)
+    if not args.patchright:
+        if args.verbose:
+            session.hooks['response'].append(print_request)
 
-    # Custom session retry
-    __retries__ = REQUESTS_DEFAULT_RETRIES
-    try:
-        from urllib3.util.retry import Retry
+        # Custom session retry
+        __retries__ = REQUESTS_DEFAULT_RETRIES
+        try:
+            from urllib3.util.retry import Retry
 
-        # Courtesy datashaman https://stackoverflow.com/a/35504626
-        class CustomRetry(Retry):
-            def increment(self, method=None, url=None, *args, **kwargs):
-                if '_pool' in kwargs:
-                    conn = kwargs['_pool'] # type: urllib3.connectionpool.HTTPSConnectionPool
-                    if 'response' in kwargs:
-                        try:
-                            # drain conn in advance so that it won't be put back into conn.pool
-                            kwargs['response'].drain_conn()
-                        except Exception:
-                            pass
-                    # Useless, retry happens inside urllib3
-                    # for adapters in session.adapters.values():
-                    #     adapters: HTTPAdapter
-                    #     adapters.poolmanager.clear()
+            # Courtesy datashaman https://stackoverflow.com/a/35504626
+            class CustomRetry(Retry):
+                def increment(self, method=None, url=None, *args, **kwargs):
+                    if '_pool' in kwargs:
+                        conn = kwargs['_pool'] # type: urllib3.connectionpool.HTTPSConnectionPool
+                        if 'response' in kwargs:
+                            try:
+                                # drain conn in advance so that it won't be put back into conn.pool
+                                kwargs['response'].drain_conn()
+                            except Exception:
+                                pass
+                        # Useless, retry happens inside urllib3
+                        # for adapters in session.adapters.values():
+                        #     adapters: HTTPAdapter
+                        #     adapters.poolmanager.clear()
 
-                    # Close existing connection so that a new connection will be used
-                    if hasattr(conn, 'pool'):
-                        pool = conn.pool  # type: queue.Queue
-                        try:
-                            # Don't directly use this, This closes connection pool by making conn.pool = None
-                            conn.close()
-                        except Exception:
-                            pass
-                        conn.pool = pool
-                return super(CustomRetry, self).increment(method=method, url=url, *args, **kwargs)
+                        # Close existing connection so that a new connection will be used
+                        if hasattr(conn, 'pool'):
+                            pool = conn.pool  # type: queue.Queue
+                            try:
+                                # Don't directly use this, This closes connection pool by making conn.pool = None
+                                conn.close()
+                            except Exception:
+                                pass
+                            conn.pool = pool
+                    return super(CustomRetry, self).increment(method=method, url=url, *args, **kwargs)
 
-            def sleep(self, response=None):
-                backoff = self.get_backoff_time()
-                if backoff <= 0:
-                    return
-                if response is not None:
-                    msg = 'req retry (%s)' % response.status
-                else:
-                    msg = None
-                Delay(config=None, msg=msg, delay=backoff+5)
+                def sleep(self, response=None):
+                    backoff = self.get_backoff_time()
+                    if backoff <= 0:
+                        return
+                    if response is not None:
+                        msg = 'req retry (%s)' % response.status
+                    else:
+                        msg = None
+                    Delay(config=None, msg=msg, delay=backoff+5)
 
-        __retries__ = CustomRetry(
-            total=int(args.retries), backoff_factor=1,
-            status_forcelist=[500, 502, 503, 504, 429],
-            allowed_methods=['DELETE', 'PUT', 'GET', 'OPTIONS', 'TRACE', 'HEAD', 'POST']
-        )
-    except Exception:
-        traceback.print_exc()
-
-    # Mount adapters
-    for protocol in ['http://', 'https://']:
-        session.mount(protocol,
-            WakeTLSAdapter(max_retries=__retries__) if args.insecure
-            else HTTPAdapter(max_retries=__retries__)
+            __retries__ = CustomRetry(
+                total=int(args.retries), backoff_factor=1,
+                status_forcelist=[500, 502, 503, 504, 429],
+                allowed_methods=['DELETE', 'PUT', 'GET', 'OPTIONS', 'TRACE', 'HEAD', 'POST']
             )
+        except Exception:
+            traceback.print_exc()
+
+        # Mount adapters
+        for protocol in ['http://', 'https://']:
+            session.mount(protocol,
+                WakeTLSAdapter(max_retries=__retries__) if args.insecure
+                else HTTPAdapter(max_retries=__retries__)
+                )
     # Disable SSL verification
     if args.insecure:
         session.verify = False
@@ -392,6 +411,20 @@ def get_parameters(params=None) -> Tuple[Config, OtherConfig]:
     # Set HTTP Basic Auth
     if args.http_user and args.http_password:
         session.auth = (args.http_user, args.http_password)
+
+    try:
+        return _get_parameters(args, session)
+    except requests.exceptions.HTTPError as error:
+        session.close()
+        parser.exit(1, f"ERROR: {error}\n")
+    except BaseException:
+        session.close()
+        raise
+    finally:
+        patch_sess.release()
+
+
+def _get_parameters(args, session: requests.Session) -> Tuple[Config, OtherConfig]:
 
     # Execute meta info params
     if args.wiki:
@@ -563,5 +596,4 @@ def get_parameters(params=None) -> Tuple[Config, OtherConfig]:
             "If you know that this is unnecessary, you can manually specify '--delay 0.0'."
         )
 
-    patch_sess.release()
     return config, other

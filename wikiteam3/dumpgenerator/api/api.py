@@ -6,6 +6,7 @@ import mwclient
 import requests
 
 from wikiteam3.dumpgenerator.api.get_json import get_JSON
+from wikiteam3.dumpgenerator.api.wiki_check import get_wiki_html
 from wikiteam3.utils import get_random_UserAgent
 
 
@@ -62,8 +63,11 @@ def mediawiki_get_API_and_Index(url: str, session: requests.Session):
     if not session:
         session = requests.Session()  # Create a new session
         session.headers.update({"User-Agent": get_random_UserAgent()})
-    r = session.post(url=url, timeout=120)
-    result = r.text
+    if callable(getattr(session, "render_html", None)):
+        result, _ = get_wiki_html(url, session)
+    else:
+        r = session.post(url=url, timeout=120)
+        result = r.text
 
     # API
     m = re.findall(

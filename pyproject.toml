@@ -31,6 +31,10 @@ maintainers = [
     {name = "yzqzss", email = "yzqzss@saveweb.org"},
 ]
 
+[project.optional-dependencies]
+patchright = [
+    "patchright<2,>=1.64.4",
+]
 
 [project.scripts]
 wikiteam3dumpgenerator = "wikiteam3.dumpgenerator:main"
