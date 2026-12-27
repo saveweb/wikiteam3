@@ -628,6 +628,11 @@ class Image:
                     # print (jsonimages['query'])
 
                     for image, props in jsonimages["query"]["pages"].items():
+                        if not props.get("imageinfo"):
+                            # file pages without a file (e.g. deleted or lost) don't have imageinfo
+                            print(f"    No imageinfo for {props.get('title', image)}, skipping")
+                            continue
+
                         url = props["imageinfo"][0]["url"]
                         url = Image.curate_image_URL(config=config, url=url)
 
